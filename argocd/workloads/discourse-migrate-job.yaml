@@ -23,6 +23,10 @@ metadata:
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
 spec:
   backoffLimit: 5
+  # Fail the Job (and so the ArgoCD sync) instead of hanging forever if
+  # the pod never starts, e.g. ImagePullBackOff on a tag that isn't in
+  # ECR yet. ImagePullBackOff doesn't count toward backoffLimit.
+  activeDeadlineSeconds: 3600
   ttlSecondsAfterFinished: 3600
   template:
     metadata:
@@ -33,8 +37,11 @@ spec:
       restartPolicy: OnFailure
       containers:
         - name: migrate
-          image: 668807881758.dkr.ecr.eu-central-1.amazonaws.com/discourse:latest
-          imagePullPolicy: Always
+          # Pinned build of container/ (Discourse v2026.11.0, built by
+          # https://github.com/thunderbird/discourse-deploy/actions/runs/46533112226).
+          # Keep web and the migrate Job on the same image.
+          image: 668807881758.dkr.ecr.eu-central-1.amazonaws.com/discourse:v0.1.5@sha256:5bda9aad66b8c22b9f7a97ab76fb8aec355612cd907451418b6ae13073f0cde3
+          imagePullPolicy: IfNotPresent
           envFrom:
             - configMapRef:
                 name: discourse-config

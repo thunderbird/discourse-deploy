@@ -20,16 +20,34 @@ templates:
   - "templates/web.template.yml"
   - "templates/web.ratelimited.template.yml"
 
+params:
+  # Discourse core version. web.template.yml does `git checkout $version`,
+  # so this takes any upstream tag or branch. Pin a monthly release tag
+  # (vYYYY.M.P), never `latest`/`main`, so a rebuild of the same commit
+  # produces the same Discourse. Bundled plugins (automation, chat, ...)
+  # ship in core and follow this version.
+  #
+  # v2026.11.0 (2026-11-24) fixes the 44 GitHub advisories published
+  # 2026-11-10..24 (GHSA-r488-76jc-8jp8 and others). Security patches for
+  # this line land as v2026.11.x tags; newer monthly lines as v2026.12.0+.
+  # Upstream advisories: https://github.com/discourse/discourse/security/advisories
+  version: v2026.11.0
+
 # Plugin clones. discourse-openid-connect IS bundled in the base image
 # (visible in admin/plugins as "OpenID Connect") and a clone fails with
 # "destination path already exists". discourse-prometheus is NOT bundled
-# -- has to be cloned in here.
+# -- has to be cloned in here, pinned to a commit so rebuilds use the
+# same plugin. Pick the commit upstream pairs with the Discourse release:
+# the plugin's `d-compat/<YYYY.M>` branch (d-compat/2026.11 = 12424c2,
+# also main as of 2026-11-30). A detached checkout skips discourse_docker's
+# plugin:pull_compatible_all, so bump this together with `version`.
 hooks:
   after_code:
     - exec:
         cd: $home/plugins
         cmd:
-          - git clone --depth 1 https://github.com/discourse/discourse-prometheus.git
+          - git clone https://github.com/discourse/discourse-prometheus.git
+          - git -C discourse-prometheus -c advice.detachedHead=false checkout 12424c2e48551c5503fe2424b27aed0f34da0730
 
 env:
   LANG: en_US.UTF-8

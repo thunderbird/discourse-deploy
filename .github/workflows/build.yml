@@ -27,37 +27,79 @@ jobs:
     # OIDC trust requires the Environment claim.
     environment: production
     steps:
+      # Validate the tag before any credentials are issued or the
+      # ~10 min bootstrap starts.
+      - name: Determine tag
+        id: tag
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag '$TAG' is not vX.Y.Z"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      # Third-party actions are pinned by commit (tag in the comment).
       - name: Checkout discourse-deploy
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           path: deploy
 
       - name: Checkout discourse_docker
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           repository: discourse/discourse_docker
           path: launcher
-          ref: main
+          # Pinned so a rebuild uses the same launcher, templates and
+          # base image (discourse/base:2.0.20261126-1309 at this commit).
+          # discourse_docker main as of 2026-11-30. Bump deliberately,
+          # together with `version:` in container/containers/app.yml:
+          # Discourse >= 2026.11 refuses to boot with the discourse.conf
+          # that older discourse_docker revisions write.
+          ref: e00572d3e3de9768dd609c1a35ee93cd40e7c8e5
 
       - name: Stage app.yml
         run: cp deploy/container/containers/app.yml launcher/containers/app.yml
 
       - name: Configure AWS credentials (OIDC)
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a  # v4.3.1
         with:
           role-to-assume: arn:aws:iam::668807881758:role/workloads-prod-discourse-deploy
           aws-region: ${{ env.AWS_REGION }}
 
+      # The ECR repo has mutable tags and expires untagged images after
+      # 7 days. Re-pushing a tag whose digest is already pinned in the
+      # manifests would untag that digest and get it deleted. Use a new
+      # tag instead.
+      - name: Refuse to overwrite an existing image tag
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if err=$(aws ecr describe-images --repository-name discourse \
+                     --image-ids imageTag="$TAG" 2>&1 >/dev/null); then
+            echo "::error::$ECR_REPO:$TAG already exists. Bump to a new tag instead of rebuilding it."
+            exit 1
+          fi
+          grep -q ImageNotFoundException <<<"$err" || { echo "::error::$err"; exit 1; }
+
       - name: Login to ECR
-        uses: aws-actions/amazon-ecr-login@v2
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783  # v2.2.0
 
       - name: Bootstrap Discourse
         working-directory: launcher
         run: sudo ./launcher bootstrap app
 
-      - name: Determine tag
-        id: tag
-        run: echo "tag=${{ inputs.tag || github.ref_name }}" >> "$GITHUB_OUTPUT"
+      - name: Check the Discourse version in the image
+        # Fails the build if the image isn't at the `version:` tag from
+        # app.yml (e.g. the upstream tag moved or the checkout failed).
+        run: |
+          want=$(sed -n 's/^  version: *//p' deploy/container/containers/app.yml)
+          [ -n "$want" ] || { echo "::error::no params.version in app.yml"; exit 1; }
+          docker run --rm -e WANT="$want" --entrypoint /bin/bash local_discourse/app:latest -c '
+            set -e
+            cd /var/www/discourse
+            grep "STRING =" lib/version.rb
+            git -c safe.directory="$PWD" rev-parse HEAD
+            git -c safe.directory="$PWD" tag --points-at HEAD | grep -qx "$WANT" \
+              || { echo "HEAD is not at $WANT"; exit 1; }'
 
       - name: Tag and push
         # Run as the runner user (no sudo). The ECR credential helper
@@ -65,8 +107,25 @@ jobs:
         # `sudo docker` would use root's empty config and fail with
         # "no basic auth credentials". The runner user is in the docker
         # group on hosted runners, so non-sudo docker commands work.
+        #
+        # Only the version tag is pushed, never `:latest`. The manifests
+        # pin `:<tag>@sha256:<digest>`.
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          docker tag local_discourse/app:latest "$ECR_REPO:${{ steps.tag.outputs.tag }}"
-          docker tag local_discourse/app:latest "$ECR_REPO:latest"
-          docker push "$ECR_REPO:${{ steps.tag.outputs.tag }}"
-          docker push "$ECR_REPO:latest"
+          docker tag local_discourse/app:latest "$ECR_REPO:$TAG"
+          docker push "$ECR_REPO:$TAG"
+          digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ECR_REPO:$TAG" \
+            | grep -m1 "^$ECR_REPO@sha256:")
+          echo "Pushed $digest"
+          {
+            echo "### Pushed image"
+            echo
+            echo "Built from \`$GITHUB_REF\` at commit \`$GITHUB_SHA\`."
+            echo
+            echo "Pin this in argocd/workloads/discourse-web.yaml and discourse-migrate-job.yaml:"
+            echo
+            echo '```'
+            echo "${ECR_REPO}:${TAG}@${digest#*@}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
