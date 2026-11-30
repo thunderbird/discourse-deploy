@@ -23,6 +23,10 @@ metadata:
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
 spec:
   backoffLimit: 5
+  # Fail the Job (and so the ArgoCD sync) instead of hanging forever if
+  # the pod never starts, e.g. ImagePullBackOff on a tag that isn't in
+  # ECR yet. ImagePullBackOff doesn't count toward backoffLimit.
+  activeDeadlineSeconds: 3600
   ttlSecondsAfterFinished: 3600
   template:
     metadata:

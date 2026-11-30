@@ -36,10 +36,11 @@ params:
 # Plugin clones. discourse-openid-connect IS bundled in the base image
 # (visible in admin/plugins as "OpenID Connect") and a clone fails with
 # "destination path already exists". discourse-prometheus is NOT bundled
-# -- has to be cloned in here, pinned to a commit so rebuilds are
-# reproducible. 12424c2 is discourse-prometheus HEAD as of 2026-11-30; its
-# .discourse-compatibility has no entry at or above 2026.2, so it is the
-# version upstream expects for 2026.11.x. Bump it together with `version`.
+# -- has to be cloned in here, pinned to a commit so rebuilds use the
+# same plugin. Pick the commit upstream pairs with the Discourse release:
+# the plugin's `d-compat/<YYYY.M>` branch (d-compat/2026.11 = 12424c2,
+# also main as of 2026-11-30). A detached checkout skips discourse_docker's
+# plugin:pull_compatible_all, so bump this together with `version`.
 hooks:
   after_code:
     - exec:
