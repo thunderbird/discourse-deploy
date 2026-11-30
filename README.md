@@ -18,7 +18,7 @@ Discourse is a Rails (Ruby 3.4) forum platform. Upstream officially supports Doc
 
 | Component | Image | Purpose |
 |-----------|-------|---------|
-| `discourse-web` | `668807881758.dkr.ecr.eu-central-1.amazonaws.com/discourse:latest` | nginx → Puma + Rails on `:80`. 2 replicas. Each pod also runs one Sidekiq (`UNICORN_SIDEKIQS`) for background jobs (mail, search index, digest). discourse-prometheus collector on `:9405` (pod-network only). |
+| `discourse-web` | `668807881758.dkr.ecr.eu-central-1.amazonaws.com/discourse:v0.1.5` (Discourse `v2026.11.0`) | nginx → Puma + Rails on `:80`. 2 replicas. Each pod also runs one Sidekiq (`UNICORN_SIDEKIQS`) for background jobs (mail, search index, digest). discourse-prometheus collector on `:9405` (pod-network only). |
 | `discourse-tunnel` | `cloudflare/cloudflared` (managed by `cloudflare-operator`) | Outbound tunnel. Zero inbound ports. |
 | `discourse-postgres` (RDS) | `postgres:16.6` (AWS RDS) | Application database. 7-day automated backup retention. |
 | `discourse-redis` (ElastiCache) | `redis:7.1` (AWS ElastiCache) | Cache + Sidekiq queue. AUTH-token enabled, transit encryption on. |
@@ -110,7 +110,7 @@ discourse-deploy/
 │   │   ├── default-serviceaccount.yaml             IRSA annotation overlay (S3 access)
 │   │   ├── rds-bootstrap-job.yaml                  CREATE USER + GRANTs + hstore + pg_trgm + vector
 │   │   ├── discourse-config.yaml                   ConfigMap of DISCOURSE_* env
-│   │   ├── discourse-web.yaml                      Deployment + Service for nginx+Puma (image `:latest`)
+│   │   ├── discourse-web.yaml                      Deployment + Service for nginx+Puma (pinned image tag)
 │   │   ├── discourse-migrate-job.yaml              Sync-hook Job: bundle exec rake db:migrate
 │   │   └── cloudflare-tunnel.yaml                  Tunnel + TunnelBinding (discourse.thunderbird.net)
 │   └── observability/
@@ -140,7 +140,7 @@ Order matters because the ACK CRDs report endpoints in their `status` only **aft
 
 1. **Pulumi up** in `mzla-workloads` to create IRSA, SES IAM user, and the four SM secrets.
 2. **Provision ECR repo + GHA OIDC role** (also via Pulumi). Create the `production` GitHub Environment in this repo: `gh api -X PUT repos/thunderbird/discourse-deploy/environments/production`.
-3. **Build the container image** by tagging this repo `v0.1.x`. The GHA workflow runs `launcher bootstrap` on `ubuntu-24.04-arm` (so the resulting image is arm64 — workloads01's default node groups are Graviton). Image is pushed to ECR as `:v0.1.x` and `:latest`.
+3. **Build the container image** by tagging this repo `v0.1.x`. The GHA workflow runs `launcher bootstrap` on `ubuntu-24.04-arm` (so the resulting image is arm64 — workloads01's default node groups are Graviton). Image is pushed to ECR as `:v0.1.x` only; the run summary prints the digest to pin.
 4. **Register the app** by merging `argocd/projects/discourse.yaml` and `argocd/workloads/apps/discourse-app-of-apps.yaml` in `platform-infrastructure`. ArgoCD picks up this repo and starts syncing.
 5. **Patch `<TBD>` placeholders** once RDS + ElastiCache are `available` (~10–15 min for RDS, ~5 min for Redis):
    ```
@@ -167,13 +167,16 @@ Order matters because the ACK CRDs report endpoints in their `status` only **aft
 
 ### Image upgrades
 
-The `image:` field in `argocd/workloads/discourse-{web,migrate-job}.yaml` tracks `:latest` with `imagePullPolicy: Always`. Because the manifest doesn't change between builds, ArgoCD won't roll anything on its own, and any pod restart (node drain, eviction, crash) pulls whatever `:latest` currently points at. To roll a new image:
+The image is reproducible from this repo: `container/containers/app.yml` pins the Discourse `version:` (an upstream release tag) and the discourse-prometheus commit, and `.github/workflows/build.yml` pins the `discourse_docker` commit. `argocd/workloads/discourse-{web,migrate-job}.yaml` pin `:v0.1.x@sha256:<digest>`. ArgoCD auto-syncs `main`, so **merging a tag bump deploys it**: the `discourse-db-migrate` Sync hook (wave 4) runs migrations, then `discourse-web` (wave 5) rolls one pod at a time.
 
-1. Tag this repo `v0.1.x` — GHA builds and pushes `:v0.1.x` and `:latest`
-2. Run migrations: trigger an ArgoCD sync of the discourse app (the `discourse-db-migrate` Sync hook re-runs on every sync)
-3. Restart the workloads: `kubectl rollout restart deploy/discourse-web -n discourse`
+To upgrade:
 
-To roll back, pin both manifests to a known-good `v0.1.x` tag.
+1. In a PR, bump `version:` in `app.yml` (and the discourse_docker / plugin pins if needed) and the image tag in both manifests to the next `v0.1.x`.
+2. Push that tag on the PR's head commit: `git tag v0.1.x <sha> && git push origin v0.1.x`. GHA builds and pushes `:v0.1.x` to ECR. Do this before merging, or the new pods can't pull.
+3. Copy the digest from the run summary into both manifests (`:v0.1.x@sha256:...`).
+4. Take a manual RDS snapshot (see *Backups*), then merge.
+
+To roll back, pin both manifests to the previous `v0.1.x@sha256:...`. Discourse migrations are forward-only. If the new release ran irreversible migrations, the old image may break on the newer schema. In that case restore the pre-upgrade snapshot or roll forward to a fixed build. ECR keeps only the 10 most recent `v*` tags, so the previous image is available for nine more builds.
 
 ### Adding admins
 

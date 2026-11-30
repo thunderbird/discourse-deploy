@@ -33,8 +33,11 @@ spec:
       restartPolicy: OnFailure
       containers:
         - name: migrate
-          image: 668807881758.dkr.ecr.eu-central-1.amazonaws.com/discourse:latest
-          imagePullPolicy: Always
+          # Pinned build of container/ (Discourse v2026.11.0). Keep web and
+          # the migrate Job on the same image. TODO before merge: append
+          # @sha256:<digest> from the v0.1.5 build summary.
+          image: 668807881758.dkr.ecr.eu-central-1.amazonaws.com/discourse:v0.1.5
+          imagePullPolicy: IfNotPresent
           envFrom:
             - configMapRef:
                 name: discourse-config

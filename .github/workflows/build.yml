@@ -37,7 +37,11 @@ jobs:
         with:
           repository: discourse/discourse_docker
           path: launcher
-          ref: main
+          # Pinned so a rebuild uses the same launcher, templates and
+          # base image (discourse/base:2.0.20261126-1309 at this commit).
+          # discourse_docker main as of 2026-11-30. Bump deliberately,
+          # together with `version:` in container/containers/app.yml.
+          ref: e00572d3e3de9768dd609c1a35ee93cd40e7c8e5
 
       - name: Stage app.yml
         run: cp deploy/container/containers/app.yml launcher/containers/app.yml
@@ -57,7 +61,16 @@ jobs:
 
       - name: Determine tag
         id: tag
-        run: echo "tag=${{ inputs.tag || github.ref_name }}" >> "$GITHUB_OUTPUT"
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag '$TAG' is not vX.Y.Z"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Show Discourse version in the image
+        run: |
+          docker run --rm --entrypoint /bin/bash local_discourse/app:latest -c \
+            'cd /var/www/discourse && grep "STRING =" lib/version.rb && git -c safe.directory="$PWD" rev-parse HEAD'
 
       - name: Tag and push
         # Run as the runner user (no sudo). The ECR credential helper
@@ -65,8 +78,23 @@ jobs:
         # `sudo docker` would use root's empty config and fail with
         # "no basic auth credentials". The runner user is in the docker
         # group on hosted runners, so non-sudo docker commands work.
+        #
+        # Only the version tag is pushed. The manifests pin
+        # `:<tag>@sha256:<digest>`; `:latest` is no longer pushed so
+        # nothing can float onto an unreviewed build.
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          docker tag local_discourse/app:latest "$ECR_REPO:${{ steps.tag.outputs.tag }}"
-          docker tag local_discourse/app:latest "$ECR_REPO:latest"
-          docker push "$ECR_REPO:${{ steps.tag.outputs.tag }}"
-          docker push "$ECR_REPO:latest"
+          docker tag local_discourse/app:latest "$ECR_REPO:$TAG"
+          docker push "$ECR_REPO:$TAG"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$ECR_REPO:$TAG")
+          echo "Pushed $digest"
+          {
+            echo "### Pushed image"
+            echo
+            echo "Pin this in argocd/workloads/discourse-web.yaml and discourse-migrate-job.yaml:"
+            echo
+            echo '```'
+            echo "${ECR_REPO}:${TAG}@${digest#*@}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

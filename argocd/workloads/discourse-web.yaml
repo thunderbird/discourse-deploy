@@ -35,8 +35,11 @@ spec:
       serviceAccountName: default  # IRSA-annotated by default-serviceaccount.yaml
       containers:
         - name: discourse
-          image: 668807881758.dkr.ecr.eu-central-1.amazonaws.com/discourse:latest
-          imagePullPolicy: Always
+          # Pinned build of container/ (Discourse v2026.11.0). Keep web and
+          # the migrate Job on the same image. TODO before merge: append
+          # @sha256:<digest> from the v0.1.5 build summary.
+          image: 668807881758.dkr.ecr.eu-central-1.amazonaws.com/discourse:v0.1.5
+          imagePullPolicy: IfNotPresent
           # discourse_docker images don't set CMD to /sbin/boot at the
           # Dockerfile level; without an explicit command pups runs
           # with no config and crashes ("Reading from stdin" + nil
