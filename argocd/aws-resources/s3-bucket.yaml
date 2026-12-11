@@ -19,6 +19,30 @@ spec:
     blockPublicPolicy: true
     ignorePublicACLs: true
     restrictPublicBuckets: true
+  # Read access for the uploads CDN (CloudFront E33MLTX3TYGHJ9 with an Origin
+  # Access Control, Pulumi Phase 5j in platform-infrastructure mzla-workloads).
+  # ACK owns the bucket policy, so it lives here, not in Pulumi.
+  # Objects tagged discourse:acl=private are secure uploads (restricted
+  # categories) and are excluded: Discourse serves those only through its own
+  # signed redirect. This relies on the site settings s3_use_acls=false and
+  # s3_enable_access_control_tags=true. A missing tag counts as public.
+  policy: |
+    {
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Sid": "AllowDiscourseUploadsCDNPublicObjects",
+          "Effect": "Allow",
+          "Principal": {"Service": "cloudfront.amazonaws.com"},
+          "Action": "s3:GetObject",
+          "Resource": "arn:aws:s3:::mzla-discourse-uploads/*",
+          "Condition": {
+            "StringEquals": {"AWS:SourceArn": "arn:aws:cloudfront::668807881758:distribution/E33MLTX3TYGHJ9"},
+            "StringNotEquals": {"s3:ExistingObjectTag/discourse:acl": "private"}
+          }
+        }
+      ]
+    }
   tagging:
     tagSet:
       - key: project

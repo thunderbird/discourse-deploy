@@ -49,7 +49,11 @@ data:
   # --- S3 uploads (IRSA, no static keys) ---
   DISCOURSE_USE_S3: "true"
   DISCOURSE_S3_REGION: "eu-central-1"
-  DISCOURSE_S3_UPLOAD_BUCKET: "mzla-discourse-uploads"
+  # Discourse reads DISCOURSE_S3_BUCKET. The old DISCOURSE_S3_UPLOAD_BUCKET name
+  # was ignored, so S3 was never on and uploads lived on pod disks (PE-Routing #22).
+  DISCOURSE_S3_BUCKET: "mzla-discourse-uploads"
+  # Uploads are served through CloudFront (the bucket is private, no ACLs).
+  DISCOURSE_S3_CDN_URL: "https://du993w4fl61rq.cloudfront.net"
   DISCOURSE_S3_USE_IAM_PROFILE: "true"
   DISCOURSE_S3_HTTP_CONTINUE_TIMEOUT: "5"
 
