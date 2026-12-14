@@ -1,4 +1,4 @@
-# Discourse db:migrate against RDS.
+# Discourse db:migrate against RDS, then s3:upload_assets for the CDN.
 #
 # Runs after rds-bootstrap-job (which creates discourse_app_user, grants,
 # and the hstore + pg_trgm extensions) and before discourse-web
@@ -71,6 +71,16 @@ spec:
 
               echo "Running Rails migrations..."
               bundle exec rake db:migrate
+
+              # DISCOURSE_S3_CDN_URL makes Discourse serve JS/CSS from the
+              # uploads CDN, so this image's compiled assets must exist in
+              # the bucket before web pods roll, or every page hangs on the
+              # loading spinner (PE-Routing#22). Idempotent: skips objects
+              # already uploaded. CORS comes from the CloudFront response
+              # headers policy, and IRSA has no Put/GetBucketCors, so skip
+              # the bucket CORS step.
+              echo "Uploading assets to S3..."
+              DISCOURSE_S3_INSTALL_CORS_RULE=false bundle exec rake s3:upload_assets
 
               echo "Done."
           resources:
