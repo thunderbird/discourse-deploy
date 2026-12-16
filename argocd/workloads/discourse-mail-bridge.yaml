@@ -140,7 +140,7 @@ metadata:
     app.kubernetes.io/name: discourse-mail-bridge
     app.kubernetes.io/part-of: discourse
 spec:
-  replicas: 0
+  replicas: 1
   strategy:
     type: Recreate
   selector:
