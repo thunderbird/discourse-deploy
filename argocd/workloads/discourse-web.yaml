@@ -126,6 +126,11 @@ metadata:
     app.kubernetes.io/component: web
 spec:
   type: ClusterIP
+  # Pinned (this is the IP the Service already has) because bitergia-deploy
+  # maps discourse.thunderbird.net to it with hostAliases on the mordred pod,
+  # to collect in-cluster past the Cloudflare challenge (PE-Routing#31).
+  # Keep in step with bitergia-deploy argocd/workloads/mordred.yaml.
+  clusterIP: 172.20.80.205
   selector:
     app.kubernetes.io/name: discourse
     app.kubernetes.io/component: web
